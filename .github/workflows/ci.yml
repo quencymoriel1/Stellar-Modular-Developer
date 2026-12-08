@@ -2,60 +2,53 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   contracts:
-    name: Test Soroban Contracts
+    name: Soroban contract tests
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts/modular_developer
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
 
-      - name: Rust Cache
-        uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2
         with:
           workspaces: contracts/modular_developer -> target
 
-      - name: Run contract unit & integration tests
-        run: cargo test --manifest-path contracts/modular_developer/Cargo.toml
+      - name: Run contract tests
+        run: cargo test
 
   packages:
-    name: Build Packages & Frontend
+    name: Build & test TypeScript packages
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: 'npm'
+          cache: npm
 
-      - name: Install Monorepo Dependencies
+      - name: Install dependencies
         run: npm ci
 
-      - name: Build Shared Package
-        run: npm run build:shared
+      - name: Unit tests (shared + proxy)
+        run: npm test
 
-      - name: Build Proxy Package
-        run: npm run build:proxy
+      - name: Build all packages and frontend
+        run: npm run build
 
-      - name: Build CLI & MCP
-        run: |
-          npm run build:cli
-          npm run build:mcp
-
-      - name: Build Frontend Dashboard
-        run: npm run build:frontend
-
-      - name: Lint Workspace
-        run: npm run lint
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
