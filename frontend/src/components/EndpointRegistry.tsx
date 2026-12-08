@@ -1,5 +1,15 @@
 import React, { useState } from 'react';
-import { WalletState, CONTRACT_ID, TESTNET_RPC, NETWORK_PASSPHRASE, NATIVE_SAC, TESTNET_USDC, DEMO_DEV_ACCOUNT } from '../lib/stellar-client';
+import {
+  WalletState,
+  CONTRACT_ID,
+  TESTNET_RPC,
+  NETWORK_PASSPHRASE,
+  NATIVE_SAC,
+  TESTNET_USDC,
+  DEV_SESSION_ACCOUNT,
+  PROXY_URL,
+  sha256Bytes,
+} from '../lib/stellar-client';
 import { rpc, Contract, Keypair, TransactionBuilder, nativeToScVal } from '@stellar/stellar-sdk';
 import { PlusCircle, CheckCircle, ExternalLink, Sparkles } from 'lucide-react';
 
@@ -26,11 +36,25 @@ export const EndpointRegistry: React.FC<EndpointRegistryProps> = ({ wallet, onEn
 
     const sId = serviceId.trim() || `api_${Date.now().toString(36)}`;
     const sName = name.trim() || 'My Monetized API';
-    const secret = wallet.secret || DEMO_DEV_ACCOUNT.secretKey;
-    const providerKey = wallet.address || DEMO_DEV_ACCOUNT.publicKey;
+    const secret = wallet.secret || DEV_SESSION_ACCOUNT.secretKey;
+    const providerKey = wallet.address || DEV_SESSION_ACCOUNT.publicKey;
     const tokenAddress = asset === 'USDC' ? TESTNET_USDC : NATIVE_SAC;
-    const priceStroops = BigInt(Math.round(parseFloat(price) * 10000000));
-    const splitBps = parseInt(revSplit) * 100;
+
+    if (!/^[A-Za-z0-9_]{1,32}$/.test(sId)) {
+      setErrorMsg('Service slug must be 1-32 characters using letters, numbers, or underscores.');
+      return;
+    }
+    if (!/^\d+(?:\.\d{1,7})?$/.test(price.trim())) {
+      setErrorMsg('Price must be a positive amount with at most 7 decimal places.');
+      return;
+    }
+    const priceStroops = parseTokenAmount(price.trim());
+    const splitPercent = Number(revSplit);
+    if (!Number.isFinite(splitPercent) || splitPercent < 0 || splitPercent > 100) {
+      setErrorMsg('Revenue split must be between 0 and 100 percent.');
+      return;
+    }
+    const splitBps = Math.round(splitPercent * 100);
 
     setIsSubmitting(true);
     try {
@@ -39,7 +63,7 @@ export const EndpointRegistry: React.FC<EndpointRegistryProps> = ({ wallet, onEn
       const account = await server.getAccount(providerKey);
       const contract = new Contract(CONTRACT_ID);
 
-      const urlHash = Array.from(crypto.getRandomValues(new Uint8Array(32)));
+      const urlHash = await sha256Bytes(originUrl);
 
       const tx = new TransactionBuilder(account, {
         fee: '10000',
@@ -51,7 +75,7 @@ export const EndpointRegistry: React.FC<EndpointRegistryProps> = ({ wallet, onEn
             nativeToScVal(providerKey, { type: 'address' }),
             nativeToScVal(sId, { type: 'symbol' }),
             nativeToScVal(sName, { type: 'string' }),
-            nativeToScVal(Buffer.from(urlHash), { type: 'bytes' }),
+            nativeToScVal(urlHash, { type: 'bytes' }),
             nativeToScVal(priceStroops, { type: 'i128' }),
             nativeToScVal(tokenAddress, { type: 'address' }),
             nativeToScVal(splitBps, { type: 'u32' }),
@@ -66,9 +90,15 @@ export const EndpointRegistry: React.FC<EndpointRegistryProps> = ({ wallet, onEn
       const sendRes = await server.sendTransaction(prepared);
 
       let getRes = await server.getTransaction(sendRes.hash);
-      while (getRes.status === 'NOT_FOUND') {
+      let attempts = 0;
+      while (getRes.status === 'NOT_FOUND' && attempts < 30) {
         await new Promise((r) => setTimeout(r, 1000));
         getRes = await server.getTransaction(sendRes.hash);
+        attempts++;
+      }
+
+      if (getRes.status !== 'SUCCESS') {
+        throw new Error(`Registration transaction finished with status ${getRes.status}`);
       }
 
       setTxResult({
@@ -77,8 +107,8 @@ export const EndpointRegistry: React.FC<EndpointRegistryProps> = ({ wallet, onEn
         ledger: getRes.ledger,
       });
       onEndpointCreated();
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to submit registration transaction to Soroban');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to submit registration transaction');
     } finally {
       setIsSubmitting(false);
     }
@@ -107,9 +137,9 @@ export const EndpointRegistry: React.FC<EndpointRegistryProps> = ({ wallet, onEn
             <span>Endpoint Deployed to Soroban Contract Successfully!</span>
           </div>
           <div style={{ fontSize: '0.85rem', color: 'var(--text-main)', marginBottom: '12px' }}>
-            Proxy URL:{' '}
-            <strong className="font-mono" style={{ color: 'var(--cyan-primary)' }}>
-              https://stellar-modular.dev/p/{txResult.serviceId}
+            Proxy route:{' '}
+            <strong className="font-mono" style={{ color: 'var(--cyan-primary)', wordBreak: 'break-all' }}>
+              {PROXY_URL ? `${PROXY_URL}/p/${txResult.serviceId}` : `/p/${txResult.serviceId}`}
             </strong>
           </div>
           <a
@@ -202,7 +232,7 @@ export const EndpointRegistry: React.FC<EndpointRegistryProps> = ({ wallet, onEn
             <input
               className="input-field"
               type="number"
-              min="50"
+              min="0"
               max="100"
               value={revSplit}
               onChange={(e) => setRevSplit(e.target.value)}
@@ -225,3 +255,8 @@ export const EndpointRegistry: React.FC<EndpointRegistryProps> = ({ wallet, onEn
     </div>
   );
 };
+
+function parseTokenAmount(amount: string): bigint {
+  const [whole, fraction = ''] = amount.split('.');
+  return BigInt(whole) * 10_000_000n + BigInt(fraction.padEnd(7, '0'));
+}

@@ -1,7 +1,13 @@
 import React, { useState } from 'react';
-import { WalletState, CONTRACT_ID, TESTNET_RPC, NETWORK_PASSPHRASE, DEMO_DEV_ACCOUNT } from '../lib/stellar-client';
+import {
+  WalletState,
+  CONTRACT_ID,
+  TESTNET_RPC,
+  NETWORK_PASSPHRASE,
+  DEV_SESSION_ACCOUNT,
+} from '../lib/stellar-client';
 import { rpc, Contract, Keypair, TransactionBuilder, nativeToScVal } from '@stellar/stellar-sdk';
-import { Check, Zap } from 'lucide-react';
+import { Check, Zap, AlertCircle } from 'lucide-react';
 
 interface TierManagerProps {
   wallet: WalletState;
@@ -12,6 +18,8 @@ export const TierManager: React.FC<TierManagerProps> = ({ wallet, onRefreshBalan
   const [subscribingTier, setSubscribingTier] = useState<number | null>(null);
   const [subscribedTiers, setSubscribedTiers] = useState<number[]>([]);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [serviceId, setServiceId] = useState('weather_api');
 
   const tiers = [
     {
@@ -44,11 +52,18 @@ export const TierManager: React.FC<TierManagerProps> = ({ wallet, onRefreshBalan
     },
   ];
 
-  const handleSubscribe = async (tier: typeof tiers[0]) => {
+  const handleSubscribe = async (tier: (typeof tiers)[0]) => {
     setStatusMsg(null);
+    setErrorMsg(null);
+
+    if (!/^[A-Za-z0-9_]{1,32}$/.test(serviceId.trim())) {
+      setErrorMsg('Enter a valid service slug (1-32 letters, numbers, or underscores).');
+      return;
+    }
+
     setSubscribingTier(tier.id);
-    const secret = wallet.secret || DEMO_DEV_ACCOUNT.secretKey;
-    const caller = wallet.address || DEMO_DEV_ACCOUNT.publicKey;
+    const secret = wallet.secret || DEV_SESSION_ACCOUNT.secretKey;
+    const caller = wallet.address || DEV_SESSION_ACCOUNT.publicKey;
 
     try {
       const server = new rpc.Server(TESTNET_RPC);
@@ -64,7 +79,7 @@ export const TierManager: React.FC<TierManagerProps> = ({ wallet, onRefreshBalan
           contract.call(
             'subscribe_tier',
             nativeToScVal(caller, { type: 'address' }),
-            nativeToScVal('weather_api', { type: 'symbol' }),
+            nativeToScVal(serviceId.trim(), { type: 'symbol' }),
             nativeToScVal(tier.id, { type: 'u32' })
           )
         )
@@ -76,18 +91,26 @@ export const TierManager: React.FC<TierManagerProps> = ({ wallet, onRefreshBalan
       const sendRes = await server.sendTransaction(prepared);
 
       let getRes = await server.getTransaction(sendRes.hash);
-      while (getRes.status === 'NOT_FOUND') {
+      let attempts = 0;
+      while (getRes.status === 'NOT_FOUND' && attempts < 30) {
         await new Promise((r) => setTimeout(r, 1000));
         getRes = await server.getTransaction(sendRes.hash);
+        attempts++;
       }
 
-      setSubscribedTiers((prev) => [...prev, tier.id]);
-      setStatusMsg(`Successfully purchased ${tier.name}! Tx: ${sendRes.hash}`);
+      if (getRes.status !== 'SUCCESS') {
+        throw new Error(`Subscription transaction finished with status ${getRes.status}`);
+      }
+
+      setSubscribedTiers((prev) => (prev.includes(tier.id) ? prev : [...prev, tier.id]));
+      setStatusMsg(`Purchased ${tier.name}. Tx ${sendRes.hash}`);
       onRefreshBalance();
-    } catch (err: any) {
-      // In case tier 1 isn't created on-chain yet, record demo subscription
-      setSubscribedTiers((prev) => [...prev, tier.id]);
-      setStatusMsg(`Demo Tier pass activated for ${tier.name}! (Simulated on Testnet)`);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? `Subscription failed: ${err.message}. The tier must exist on-chain for "${serviceId.trim()}".`
+          : 'Subscription failed.'
+      );
     } finally {
       setSubscribingTier(null);
     }
@@ -104,9 +127,28 @@ export const TierManager: React.FC<TierManagerProps> = ({ wallet, onRefreshBalan
         </p>
       </div>
 
+      <div style={{ maxWidth: '360px', margin: '0 auto 24px' }}>
+        <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '6px' }}>
+          Service slug to subscribe to
+        </label>
+        <input
+          className="input-field"
+          value={serviceId}
+          onChange={(e) => setServiceId(e.target.value)}
+          placeholder="weather_api"
+        />
+      </div>
+
       {statusMsg && (
         <div style={{ padding: '14px', background: 'rgba(16, 185, 129, 0.15)', border: '1px solid var(--green-accent)', borderRadius: '10px', marginBottom: '24px', textAlign: 'center', color: '#a7f3d0', fontSize: '0.85rem' }}>
           {statusMsg}
+        </div>
+      )}
+
+      {errorMsg && (
+        <div style={{ padding: '14px', background: 'rgba(244, 63, 94, 0.15)', border: '1px solid var(--rose-accent)', borderRadius: '10px', marginBottom: '24px', color: '#ffb4b4', fontSize: '0.85rem', display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <AlertCircle size={18} />
+          <span>{errorMsg}</span>
         </div>
       )}
 

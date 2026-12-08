@@ -7,7 +7,7 @@ interface WalletModalProps {
   onClose: () => void;
   wallet: WalletState;
   onConnectDevAccount: () => void;
-  onConnectCustomKey: (secret: string) => void;
+  onConnectCustomKey: (secret: string) => Promise<boolean>;
   onDisconnect: () => void;
 }
 
@@ -20,6 +20,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   onDisconnect,
 }) => {
   const [customKey, setCustomKey] = useState('');
+  const [keyError, setKeyError] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
@@ -74,9 +75,9 @@ export const WalletModal: React.FC<WalletModalProps> = ({
             >
               <ShieldCheck size={24} color="var(--cyan-primary)" />
               <div>
-                <div style={{ fontWeight: 600, fontSize: '0.95rem' }}>Funded Testnet Deployer Account (1-Click)</div>
+                <div style={{ fontWeight: 600, fontSize: '0.95rem' }}>Browser Testnet Session Key</div>
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                  Pre-loaded with 10,000 XLM for instant playground execution & deployment.
+                  Generated locally and stored in this browser. Fund it with the testnet faucet before paying or deploying.
                 </div>
               </div>
             </div>
@@ -92,20 +93,31 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                   className="input-field"
                   placeholder="SXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
                   value={customKey}
-                  onChange={(e) => setCustomKey(e.target.value)}
+                  onChange={(e) => {
+                    setCustomKey(e.target.value);
+                    setKeyError(null);
+                  }}
                 />
                 <button
                   className="btn btn-secondary"
-                  onClick={() => {
-                    if (customKey.trim()) {
-                      onConnectCustomKey(customKey.trim());
+                  onClick={async () => {
+                    if (!customKey.trim()) return;
+                    const ok = await onConnectCustomKey(customKey.trim());
+                    if (ok) {
                       onClose();
+                    } else {
+                      setKeyError('That is not a valid Stellar secret key.');
                     }
                   }}
                 >
                   <Key size={16} />
                 </button>
               </div>
+              {keyError && (
+                <div style={{ marginTop: '8px', fontSize: '0.8rem', color: 'var(--rose-accent)' }}>
+                  {keyError}
+                </div>
+              )}
             </div>
           </div>
         )}
