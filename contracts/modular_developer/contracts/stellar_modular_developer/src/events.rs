@@ -51,6 +51,16 @@ pub fn emit_tier_subscribed(
     env.events().publish(topics, tier_id);
 }
 
+pub fn emit_protocol_fee_updated(env: &Env, protocol_fee_bps: u32) {
+    let topics = (symbol_short!("fee_upd"),);
+    env.events().publish(topics, protocol_fee_bps);
+}
+
+pub fn emit_treasury_updated(env: &Env, treasury: &Address) {
+    let topics = (symbol_short!("treasury"),);
+    env.events().publish(topics, treasury.clone());
+}
+
 #[allow(dead_code)]
 pub fn emit_earnings_claimed(
     env: &Env,

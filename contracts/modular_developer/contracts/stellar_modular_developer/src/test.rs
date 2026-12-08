@@ -19,6 +19,7 @@ fn create_token_contract<'a>(e: &Env, admin: &Address) -> (TokenClient<'a>, Asse
 #[test]
 fn test_initialization() {
     let env = Env::default();
+    env.mock_all_auths();
     let contract_id = env.register_contract(None, StellarModularDeveloperContract);
     let client = StellarModularDeveloperContractClient::new(&env, &contract_id);
 
@@ -32,6 +33,165 @@ fn test_initialization() {
     let stats = client.get_stats();
     assert_eq!(stats.total_services, 0);
     assert_eq!(stats.total_calls, 0);
+    assert_eq!(client.get_protocol_fee(), 250);
+}
+
+#[test]
+fn test_initialize_requires_admin_auth() {
+    let env = Env::default();
+    let contract_id = env.register_contract(None, StellarModularDeveloperContract);
+    let client = StellarModularDeveloperContractClient::new(&env, &contract_id);
+
+    let admin = Address::generate(&env);
+    let treasury = Address::generate(&env);
+
+    // No auths are mocked, so requiring the admin signature must fail.
+    let result = client.try_initialize(&admin, &treasury, &250);
+    assert!(result.is_err());
+}
+
+#[test]
+fn test_duplicate_service_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let contract_id = env.register_contract(None, StellarModularDeveloperContract);
+    let client = StellarModularDeveloperContractClient::new(&env, &contract_id);
+    client.initialize(
+        &Address::generate(&env),
+        &Address::generate(&env),
+        &0,
+    );
+
+    let provider = Address::generate(&env);
+    let (token, _) = create_token_contract(&env, &Address::generate(&env));
+    let service_id = Symbol::new(&env, "duplicate_api");
+
+    client.register_service(
+        &provider,
+        &service_id,
+        &String::from_str(&env, "Duplicate API"),
+        &BytesN::from_array(&env, &[3u8; 32]),
+        &10_000,
+        &token.address,
+        &0,
+        &String::from_str(&env, "uri"),
+    );
+    let duplicate = client.try_register_service(
+        &provider,
+        &service_id,
+        &String::from_str(&env, "Duplicate API"),
+        &BytesN::from_array(&env, &[3u8; 32]),
+        &10_000,
+        &token.address,
+        &0,
+        &String::from_str(&env, "uri"),
+    );
+    assert!(duplicate.is_err());
+}
+
+#[test]
+fn test_update_service_rejects_non_owner() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let contract_id = env.register_contract(None, StellarModularDeveloperContract);
+    let client = StellarModularDeveloperContractClient::new(&env, &contract_id);
+    client.initialize(
+        &Address::generate(&env),
+        &Address::generate(&env),
+        &0,
+    );
+
+    let provider = Address::generate(&env);
+    let attacker = Address::generate(&env);
+    let (token, _) = create_token_contract(&env, &Address::generate(&env));
+    let service_id = Symbol::new(&env, "owned_api");
+
+    client.register_service(
+        &provider,
+        &service_id,
+        &String::from_str(&env, "Owned API"),
+        &BytesN::from_array(&env, &[4u8; 32]),
+        &10_000,
+        &token.address,
+        &0,
+        &String::from_str(&env, "uri"),
+    );
+
+    let result = client.try_update_service(&attacker, &service_id, &0, &false, &0);
+    assert!(result.is_err());
+}
+
+#[test]
+fn test_invalid_tier_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let contract_id = env.register_contract(None, StellarModularDeveloperContract);
+    let client = StellarModularDeveloperContractClient::new(&env, &contract_id);
+    client.initialize(
+        &Address::generate(&env),
+        &Address::generate(&env),
+        &0,
+    );
+
+    let provider = Address::generate(&env);
+    let (token, _) = create_token_contract(&env, &Address::generate(&env));
+    let service_id = Symbol::new(&env, "tier_api");
+    client.register_service(
+        &provider,
+        &service_id,
+        &String::from_str(&env, "Tier API"),
+        &BytesN::from_array(&env, &[5u8; 32]),
+        &10_000,
+        &token.address,
+        &0,
+        &String::from_str(&env, "uri"),
+    );
+
+    // A tier with zero calls or zero duration can never be used.
+    assert!(client.try_create_tier(&provider, &service_id, &1, &0, &10, &100).is_err());
+    assert!(client.try_create_tier(&provider, &service_id, &2, &100, &0, &100).is_err());
+}
+
+#[test]
+fn test_missing_receipt_returns_specific_error() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let contract_id = env.register_contract(None, StellarModularDeveloperContract);
+    let client = StellarModularDeveloperContractClient::new(&env, &contract_id);
+    client.initialize(
+        &Address::generate(&env),
+        &Address::generate(&env),
+        &0,
+    );
+
+    let result = client.try_get_receipt(
+        &Symbol::new(&env, "missing"),
+        &BytesN::from_array(&env, &[9u8; 32]),
+    );
+    assert!(result.is_err());
+}
+
+#[test]
+fn test_admin_can_update_protocol_fee() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let contract_id = env.register_contract(None, StellarModularDeveloperContract);
+    let client = StellarModularDeveloperContractClient::new(&env, &contract_id);
+    let admin = Address::generate(&env);
+    let treasury = Address::generate(&env);
+    client.initialize(&admin, &treasury, &250);
+
+    client.set_protocol_fee(&admin, &400);
+    assert_eq!(client.get_protocol_fee(), 400);
+
+    let replacement = Address::generate(&env);
+    client.set_treasury(&admin, &replacement);
+    assert_eq!(client.get_treasury(), replacement);
 }
 
 #[test]

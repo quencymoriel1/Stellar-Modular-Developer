@@ -15,4 +15,7 @@ pub enum ContractError {
     SubscriptionExpired = 9,
     InvalidSplit = 10,
     ZeroEarnings = 11,
+    ServiceExists = 12,
+    ReceiptNotFound = 13,
+    InvalidTier = 14,
 }

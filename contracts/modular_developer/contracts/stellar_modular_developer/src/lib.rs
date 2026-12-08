@@ -28,6 +28,10 @@ impl StellarModularDeveloperContract {
         treasury: Address,
         protocol_fee_bps: u32,
     ) -> Result<(), ContractError> {
+        // Without this check the first caller could front-run initialization
+        // and seize admin/treasury control of the contract.
+        admin.require_auth();
+
         if env.storage().instance().has(&DataKey::Admin) {
             return Err(ContractError::AlreadyInitialized);
         }
@@ -45,6 +49,7 @@ impl StellarModularDeveloperContract {
             .instance()
             .set(&DataKey::Stats, &SystemStats::default());
         env.storage().instance().set(&DataKey::ServiceCount, &0u32);
+        env.storage().instance().extend_ttl(100_000, 500_000);
 
         Ok(())
     }
@@ -72,7 +77,7 @@ impl StellarModularDeveloperContract {
 
         let key = DataKey::Service(service_id.clone());
         if env.storage().persistent().has(&key) {
-            return Err(ContractError::DuplicateNonce);
+            return Err(ContractError::ServiceExists);
         }
 
         let timestamp = env.ledger().timestamp();
@@ -100,9 +105,9 @@ impl StellarModularDeveloperContract {
             .instance()
             .get(&DataKey::ServiceCount)
             .unwrap_or(0);
-        env.storage()
-            .persistent()
-            .set(&DataKey::ServiceIndex(count), &service_id);
+        let index_key = DataKey::ServiceIndex(count);
+        env.storage().persistent().set(&index_key, &service_id);
+        env.storage().persistent().extend_ttl(&index_key, 100_000, 500_000);
         env.storage()
             .instance()
             .set(&DataKey::ServiceCount, &(count + 1));
@@ -115,6 +120,7 @@ impl StellarModularDeveloperContract {
             .unwrap_or_default();
         stats.total_services += 1;
         env.storage().instance().set(&DataKey::Stats, &stats);
+        env.storage().instance().extend_ttl(100_000, 500_000);
 
         events::emit_service_registered(&env, &service_id, &provider, price_stroops);
         Ok(())
@@ -154,6 +160,8 @@ impl StellarModularDeveloperContract {
         service.rev_split_bps = rev_split_bps;
 
         env.storage().persistent().set(&key, &service);
+        env.storage().persistent().extend_ttl(&key, 100_000, 500_000);
+        env.storage().instance().extend_ttl(100_000, 500_000);
         events::emit_service_updated(&env, &service_id, active, price_stroops);
         Ok(())
     }
@@ -234,6 +242,7 @@ impl StellarModularDeveloperContract {
         service.total_calls += 1;
         service.total_volume += price;
         env.storage().persistent().set(&svc_key, &service);
+        env.storage().persistent().extend_ttl(&svc_key, 100_000, 500_000);
 
         let mut stats: SystemStats = env
             .storage()
@@ -243,6 +252,7 @@ impl StellarModularDeveloperContract {
         stats.total_calls += 1;
         stats.total_volume_stroops += price;
         env.storage().instance().set(&DataKey::Stats, &stats);
+        env.storage().instance().extend_ttl(100_000, 500_000);
 
         events::emit_call_paid(&env, &service_id, &caller, price, &nonce);
         Ok(receipt)
@@ -259,6 +269,13 @@ impl StellarModularDeveloperContract {
         price_stroops: i128,
     ) -> Result<(), ContractError> {
         provider.require_auth();
+
+        if price_stroops < 0 {
+            return Err(ContractError::InvalidPrice);
+        }
+        if duration_ledgers == 0 || max_calls == 0 {
+            return Err(ContractError::InvalidTier);
+        }
 
         let svc_key = DataKey::Service(service_id.clone());
         let service: ServiceRecord = env
@@ -281,6 +298,8 @@ impl StellarModularDeveloperContract {
 
         let tier_key = DataKey::Tier(service_id.clone(), tier_id);
         env.storage().persistent().set(&tier_key, &tier);
+        env.storage().persistent().extend_ttl(&tier_key, 100_000, 500_000);
+        env.storage().instance().extend_ttl(100_000, 500_000);
 
         events::emit_tier_created(&env, &service_id, tier_id, price_stroops);
         Ok(())
@@ -301,6 +320,10 @@ impl StellarModularDeveloperContract {
             .persistent()
             .get(&svc_key)
             .ok_or(ContractError::ServiceNotFound)?;
+
+        if !service.active {
+            return Err(ContractError::ServiceInactive);
+        }
 
         let tier_key = DataKey::Tier(service_id.clone(), tier_id);
         let tier: SubscriptionTier = env
@@ -332,6 +355,7 @@ impl StellarModularDeveloperContract {
         env.storage()
             .persistent()
             .extend_ttl(&sub_key, 100_000, 500_000);
+        env.storage().instance().extend_ttl(100_000, 500_000);
 
         events::emit_tier_subscribed(&env, &service_id, &caller, tier_id);
         Ok(())
@@ -358,6 +382,10 @@ impl StellarModularDeveloperContract {
         caller: Address,
         service_id: Symbol,
     ) -> Result<bool, ContractError> {
+        // Only the subscriber may decrement their own quota; otherwise any
+        // third party could grief a pass by draining its remaining calls.
+        caller.require_auth();
+
         let sub_key = DataKey::Subscription(caller.clone(), service_id.clone());
         let mut sub: SubscriptionRecord = env
             .storage()
@@ -372,7 +400,56 @@ impl StellarModularDeveloperContract {
 
         sub.remaining_calls -= 1;
         env.storage().persistent().set(&sub_key, &sub);
+        env.storage().persistent().extend_ttl(&sub_key, 100_000, 500_000);
+        env.storage().instance().extend_ttl(100_000, 500_000);
         Ok(true)
+    }
+
+    /// Update the protocol fee. Only the admin may call this.
+    pub fn set_protocol_fee(
+        env: Env,
+        admin: Address,
+        protocol_fee_bps: u32,
+    ) -> Result<(), ContractError> {
+        admin.require_auth();
+        let stored_admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .ok_or(ContractError::NotInitialized)?;
+        if stored_admin != admin {
+            return Err(ContractError::Unauthorized);
+        }
+        if protocol_fee_bps > 5000 {
+            return Err(ContractError::InvalidSplit);
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::ProtocolFeeBps, &protocol_fee_bps);
+        env.storage().instance().extend_ttl(100_000, 500_000);
+        events::emit_protocol_fee_updated(&env, protocol_fee_bps);
+        Ok(())
+    }
+
+    /// Update the treasury that receives protocol fees. Only the admin may call this.
+    pub fn set_treasury(
+        env: Env,
+        admin: Address,
+        treasury: Address,
+    ) -> Result<(), ContractError> {
+        admin.require_auth();
+        let stored_admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .ok_or(ContractError::NotInitialized)?;
+        if stored_admin != admin {
+            return Err(ContractError::Unauthorized);
+        }
+        env.storage().instance().set(&DataKey::Treasury, &treasury);
+        env.storage().instance().extend_ttl(100_000, 500_000);
+        events::emit_treasury_updated(&env, &treasury);
+        Ok(())
     }
 
     // --- Query Functions ---
@@ -404,7 +481,7 @@ impl StellarModularDeveloperContract {
         env.storage()
             .persistent()
             .get(&key)
-            .ok_or(ContractError::ServiceNotFound)
+            .ok_or(ContractError::ReceiptNotFound)
     }
 
     pub fn get_tier(
@@ -444,6 +521,13 @@ impl StellarModularDeveloperContract {
         env.storage()
             .instance()
             .get(&DataKey::Treasury)
+            .ok_or(ContractError::NotInitialized)
+    }
+
+    pub fn get_protocol_fee(env: Env) -> Result<u32, ContractError> {
+        env.storage()
+            .instance()
+            .get(&DataKey::ProtocolFeeBps)
             .ok_or(ContractError::NotInitialized)
     }
 }
