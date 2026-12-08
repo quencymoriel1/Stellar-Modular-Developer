@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Keypair } from '@stellar/stellar-sdk';
 import { Navbar } from './components/Navbar';
 import { ApiPlayground } from './components/ApiPlayground';
 import { EndpointRegistry } from './components/EndpointRegistry';
@@ -10,7 +11,7 @@ import { WalletModal } from './components/WalletModal';
 import { FaucetModal } from './components/FaucetModal';
 import {
   WalletState,
-  DEMO_DEV_ACCOUNT,
+  DEV_SESSION_ACCOUNT,
   fetchAccountBalances,
 } from './lib/stellar-client';
 import { Terminal, PlusCircle, Layers, BarChart3, Code2, ShieldAlert, Sparkles } from 'lucide-react';
@@ -21,42 +22,39 @@ export const App: React.FC = () => {
   const [isFaucetModalOpen, setIsFaucetModalOpen] = useState(false);
 
   const [wallet, setWallet] = useState<WalletState>({
-    address: DEMO_DEV_ACCOUNT.publicKey,
-    secret: DEMO_DEV_ACCOUNT.secretKey,
-    xlmBalance: '10000.00',
+    address: DEV_SESSION_ACCOUNT.publicKey,
+    secret: DEV_SESSION_ACCOUNT.secretKey,
+    xlmBalance: '0.00',
     usdcBalance: '0.00',
     isConnected: true,
     walletType: 'dev-key',
   });
 
-  const refreshBalance = async () => {
-    if (wallet.address) {
-      const { xlm, usdc } = await fetchAccountBalances(wallet.address);
-      setWallet((prev) => ({ ...prev, xlmBalance: xlm, usdcBalance: usdc }));
-    }
-  };
+  const refreshBalance = useCallback(async () => {
+    if (!wallet.address) return;
+    const { xlm, usdc } = await fetchAccountBalances(wallet.address);
+    setWallet((prev) => ({ ...prev, xlmBalance: xlm, usdcBalance: usdc }));
+  }, [wallet.address]);
 
   useEffect(() => {
-    refreshBalance();
-    const interval = setInterval(refreshBalance, 15000);
+    void refreshBalance();
+    const interval = setInterval(() => void refreshBalance(), 15000);
     return () => clearInterval(interval);
-  }, [wallet.address]);
+  }, [refreshBalance]);
 
   const handleConnectDev = () => {
     setWallet({
-      address: DEMO_DEV_ACCOUNT.publicKey,
-      secret: DEMO_DEV_ACCOUNT.secretKey,
-      xlmBalance: '10000.00',
+      address: DEV_SESSION_ACCOUNT.publicKey,
+      secret: DEV_SESSION_ACCOUNT.secretKey,
+      xlmBalance: '0.00',
       usdcBalance: '0.00',
       isConnected: true,
       walletType: 'dev-key',
     });
-    refreshBalance();
   };
 
-  const handleConnectCustom = async (secret: string) => {
+  const handleConnectCustom = async (secret: string): Promise<boolean> => {
     try {
-      const { Keypair } = await import('@stellar/stellar-sdk');
       const kp = Keypair.fromSecret(secret);
       setWallet({
         address: kp.publicKey(),
@@ -66,9 +64,9 @@ export const App: React.FC = () => {
         isConnected: true,
         walletType: 'dev-key',
       });
-      refreshBalance();
+      return true;
     } catch {
-      alert('Invalid Stellar secret key');
+      return false;
     }
   };
 
