@@ -23,7 +23,7 @@
     "undici": "^6.19.0"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
+    "@types/node": "^26.6.11",
     "ts-node": "^10.9.2",
     "typescript": "^5.4.5"
   }
