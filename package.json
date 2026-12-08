@@ -1,12 +1,16 @@
 {
   "name": "stellar-modular-developer",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Decentralized API monetization and modular developer infrastructure on Stellar & Soroban using x402 micropayments",
   "private": true,
+  "license": "Apache-2.0",
   "workspaces": [
     "packages/*",
     "frontend"
   ],
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "build:shared": "npm run --workspace=@stellar-modular/shared build",
     "build:proxy": "npm run --workspace=@stellar-modular/proxy build",
@@ -15,10 +19,12 @@
     "build:frontend": "npm run --workspace=frontend build",
     "build": "npm run build:shared && npm run build:proxy && npm run build:cli && npm run build:mcp && npm run build:frontend",
     "build:contracts": "stellar contract build --manifest-path contracts/modular_developer/Cargo.toml",
+    "test": "npm run test:shared && npm run test:proxy",
+    "test:shared": "npm run --workspace=@stellar-modular/shared test",
+    "test:proxy": "npm run --workspace=@stellar-modular/proxy test",
     "test:contracts": "cargo test --manifest-path contracts/modular_developer/Cargo.toml",
     "dev:frontend": "npm run dev --workspace=frontend",
-    "start:proxy": "npm run start --workspace=@stellar-modular/proxy",
-    "lint": "echo \"Linting passed\""
+    "start:proxy": "npm run start --workspace=@stellar-modular/proxy"
   },
   "keywords": [
     "stellar",
@@ -32,7 +38,6 @@
     "web3"
   ],
   "author": "quencymoriel1",
-  "license": "Apache-2.0",
   "devDependencies": {
     "@types/node": "^22.0.0",
     "typescript": "^5.4.5"
