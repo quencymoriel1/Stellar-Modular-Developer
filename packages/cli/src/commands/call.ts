@@ -1,98 +1,111 @@
 import { request as undiciRequest } from 'undici';
-import { rpc, Contract, Keypair, TransactionBuilder, nativeToScVal } from '@stellar/stellar-sdk';
+import { Keypair } from '@stellar/stellar-sdk';
 import chalk from 'chalk';
-import { STELLAR_CONFIG, StellarX402Challenge, StellarPaymentPayload } from '@stellar-modular/shared';
+import {
+  encodePaymentPayload,
+  resolveStellarNetworkConfig,
+  settlePayPerCall,
+  StellarPaymentPayload,
+  StellarPaymentReceipt,
+  StellarX402Challenge,
+} from '@stellar-modular/shared';
 
-export async function callCommand(targetUrl: string, options: any) {
-  console.log(chalk.cyan.bold('\n🌐 Stellar Modular Developer — Automated x402 Micropayment Client'));
+export interface CallOptions {
+  secret?: string;
+}
+
+export async function callCommand(targetUrl: string, options: CallOptions): Promise<void> {
+  console.log(chalk.cyan.bold('\n🌐 Stellar Modular Developer — x402 Micropayment Client'));
   console.log(chalk.gray(`Target: ${targetUrl}\n`));
 
   const secretKey = options.secret || process.env.STELLAR_DEPLOYER_SECRET_KEY;
   if (!secretKey) {
-    console.error(chalk.red('Error: Please provide a secret key using --secret or set STELLAR_DEPLOYER_SECRET_KEY in your environment.'));
+    console.error(
+      chalk.red('Error: provide a secret key with --secret or set STELLAR_DEPLOYER_SECRET_KEY.')
+    );
     process.exit(1);
   }
-  const keypair = Keypair.fromSecret(secretKey);
+  const network = resolveStellarNetworkConfig();
 
-  console.log(chalk.blue(`[1/3] Probing endpoint...`));
-  const res1 = await undiciRequest(targetUrl, { method: 'GET' });
+  try {
+    console.log(chalk.blue('[1/3] Probing endpoint...'));
+    const probe = await undiciRequest(targetUrl, {
+      method: 'GET',
+      headersTimeout: 15_000,
+      bodyTimeout: 30_000,
+    });
 
-  if (res1.statusCode !== 402) {
-    console.log(chalk.green(`Response: ${res1.statusCode} OK (No payment challenge issued)`));
-    console.log(await res1.body.text());
-    return;
+    if (probe.statusCode !== 402) {
+      console.log(chalk.green(`Response: ${probe.statusCode} (no payment challenge issued)`));
+      console.log(await probe.body.text());
+      return;
+    }
+
+    const challenge = (await probe.body.json()) as StellarX402Challenge;
+    const accept = challenge.accepts?.[0];
+    if (!accept) {
+      throw new Error('402 response did not include any accepted payment option');
+    }
+
+    console.log(chalk.yellow('[2/3] HTTP 402 payment challenge received:'));
+    console.log(chalk.gray(`  • Service:   ${challenge.serviceId}`));
+    console.log(chalk.gray(`  • Price:     ${accept.priceFormatted}`));
+    console.log(chalk.gray(`  • Contract:  ${accept.contractId}`));
+    console.log(chalk.gray(`  • Nonce:     ${accept.nonce}\n`));
+
+    console.log(chalk.blue('[3/3] Settling micropayment on Stellar...'));
+    const settlement = await settlePayPerCall({
+      secretKey,
+      serviceId: accept.serviceId,
+      nonce: accept.nonce,
+      contractId: accept.contractId,
+      rpcUrl: network.rpcUrl,
+      networkPassphrase: network.networkPassphrase,
+    });
+    console.log(chalk.green(`✓ Settlement confirmed in ledger ${settlement.ledger}`));
+    console.log(chalk.cyan(`🔗 ${network.explorerBase}/tx/${settlement.txHash}`));
+
+    const paymentPayload: StellarPaymentPayload = {
+      version: 2,
+      network: accept.network,
+      contractId: accept.contractId,
+      serviceId: accept.serviceId,
+      nonce: accept.nonce,
+      txHash: settlement.txHash,
+      caller: Keypair.fromSecret(secretKey).publicKey(),
+      mode: 'direct_call',
+    };
+
+    console.log(chalk.blue('\nRequesting the paid resource...'));
+    const paid = await undiciRequest(targetUrl, {
+      method: 'GET',
+      headers: { 'x-stellar-payment': encodePaymentPayload(paymentPayload) },
+      headersTimeout: 15_000,
+      bodyTimeout: 30_000,
+    });
+
+    const receiptRaw = paid.headers['x-stellar-payment-response'];
+    if (typeof receiptRaw === 'string') {
+      try {
+        const receipt = JSON.parse(
+          Buffer.from(receiptRaw, 'base64').toString('utf-8')
+        ) as StellarPaymentReceipt;
+        console.log(chalk.magenta('\n💳 Settlement receipt:'));
+        console.log(chalk.gray(`  • Status: ${receipt.status}`));
+        console.log(chalk.gray(`  • TxHash: ${receipt.txHash}`));
+        console.log(chalk.gray(`  • Caller: ${receipt.caller}`));
+      } catch {
+        console.warn(chalk.yellow('Warning: could not decode the payment receipt header'));
+      }
+    }
+
+    console.log(chalk.green(`\nHTTP ${paid.statusCode} response body:`));
+    console.log(await paid.body.text());
+    if (paid.statusCode >= 400) process.exitCode = 1;
+  } catch (err) {
+    console.error(
+      chalk.red(`✗ Request failed: ${err instanceof Error ? err.message : err}`)
+    );
+    process.exitCode = 1;
   }
-
-  console.log(chalk.yellow(`[2/3] Received HTTP 402 Payment Required Challenge:`));
-  const challengeBody = (await res1.body.json()) as StellarX402Challenge;
-  const accept = challengeBody.accepts[0];
-  console.log(chalk.gray(`  • Service:   ${challengeBody.serviceId}`));
-  console.log(chalk.gray(`  • Price:     ${accept.priceFormatted}`));
-  console.log(chalk.gray(`  • Contract:  ${accept.contractId}`));
-  console.log(chalk.gray(`  • Nonce:     ${accept.nonce}\n`));
-
-  console.log(chalk.blue(`[3/3] Settling micropayment on Stellar Testnet via Soroban...`));
-  const server = new rpc.Server(STELLAR_CONFIG.TESTNET.rpcUrl);
-  const account = await server.getAccount(keypair.publicKey());
-  const contract = new Contract(accept.contractId);
-  const nonceBytes = Buffer.from(accept.nonce, 'hex');
-
-  const tx = new TransactionBuilder(account, {
-    fee: '10000',
-    networkPassphrase: STELLAR_CONFIG.TESTNET.networkPassphrase,
-  })
-    .addOperation(
-      contract.call(
-        'pay_per_call',
-        nativeToScVal(keypair.publicKey(), { type: 'address' }),
-        nativeToScVal(accept.serviceId, { type: 'symbol' }),
-        nativeToScVal(nonceBytes, { type: 'bytes' })
-      )
-    )
-    .setTimeout(30)
-    .build();
-
-  const prepared = await server.prepareTransaction(tx);
-  prepared.sign(keypair);
-  const sendRes = await server.sendTransaction(prepared);
-
-  console.log(chalk.green(`✓ Settlement Transaction Submitted: ${sendRes.hash}`));
-  let getRes = await server.getTransaction(sendRes.hash);
-  while (getRes.status === 'NOT_FOUND') {
-    await new Promise((r) => setTimeout(r, 1000));
-    getRes = await server.getTransaction(sendRes.hash);
-  }
-  console.log(chalk.green(`✓ Confirmed on ledger: ${getRes.ledger}`));
-
-  // Resend request with X-Stellar-Payment header
-  const paymentPayload: StellarPaymentPayload = {
-    version: 2,
-    network: 'stellar-testnet',
-    contractId: accept.contractId,
-    serviceId: accept.serviceId,
-    nonce: accept.nonce,
-    txHash: sendRes.hash,
-    caller: keypair.publicKey(),
-    mode: 'direct_call',
-  };
-
-  console.log(chalk.blue(`\nStreaming verbatim response from monetized origin API...`));
-  const res2 = await undiciRequest(targetUrl, {
-    method: 'GET',
-    headers: {
-      [STELLAR_CONFIG.HEADERS.PAYMENT]: Buffer.from(JSON.stringify(paymentPayload)).toString('base64'),
-    },
-  });
-
-  const receiptRaw = res2.headers[STELLAR_CONFIG.HEADERS.PAYMENT_RESPONSE] as string;
-  if (receiptRaw) {
-    const receipt = JSON.parse(Buffer.from(receiptRaw, 'base64').toString());
-    console.log(chalk.magenta(`\n💳 Payment Settlement Receipt Verified:`));
-    console.log(chalk.gray(`  • Status: ${receipt.status}`));
-    console.log(chalk.gray(`  • TxHash: ${receipt.txHash}`));
-    console.log(chalk.gray(`  • Caller: ${receipt.caller}`));
-  }
-
-  console.log(chalk.green(`\nHTTP ${res2.statusCode} OK Response Body:`));
-  console.log(await res2.body.text());
 }
