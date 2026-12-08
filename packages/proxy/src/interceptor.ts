@@ -1,61 +1,51 @@
-import { FastifyReply, FastifyRequest } from 'fastify';
+import { FastifyReply } from 'fastify';
 import {
   generateNonce,
   formatStroops,
   STELLAR_CONFIG,
+  STELLAR_TESTNET,
   StellarX402Challenge,
   ServiceDefinition,
 } from '@stellar-modular/shared';
 
+/**
+ * Builds an x402 v2 challenge for a service.
+ *
+ * Only the `exact` scheme is advertised by default. Tier passes exist on the
+ * contract, but the contract does not expose tier enumeration, so advertising
+ * a hard-coded tier here would be misleading.
+ */
 export function createX402Challenge(
   service: ServiceDefinition,
   resource: string,
   nonce?: string
 ): StellarX402Challenge {
-  const finalNonce = nonce || generateNonce();
+  const finalNonce = nonce ?? generateNonce();
   const priceStroops = service.priceStroops.toString();
-  const isUsdc = service.tokenAddress.toUpperCase() === STELLAR_CONFIG.TESTNET.testnetUsdc.toUpperCase();
-  const assetCode = isUsdc ? 'USDC' : 'XLM';
+  const assetCode =
+    service.tokenAddress.toUpperCase() === STELLAR_TESTNET.usdc.toUpperCase()
+      ? 'USDC'
+      : 'XLM';
+  const formatted = `${formatStroops(priceStroops)} ${assetCode}`;
 
   return {
     x402Version: 2,
     title: `Payment Required — ${service.name}`,
-    description: `Access to ${service.name} requires an on-chain Stellar micropayment of ${formatStroops(priceStroops)} ${assetCode}.`,
+    description: `Access to ${service.name} requires an on-chain Stellar micropayment of ${formatted}.`,
     serviceId: service.serviceId,
     accepts: [
       {
         scheme: 'exact',
         network: 'stellar-testnet',
-        contractId: STELLAR_CONFIG.TESTNET.contractId,
+        contractId: STELLAR_TESTNET.contractId,
         serviceId: service.serviceId,
         priceStroops,
-        priceFormatted: `${formatStroops(priceStroops)} ${assetCode}`,
+        priceFormatted: formatted,
         assetCode,
         assetContractId: service.tokenAddress,
         provider: service.provider,
         resource,
         nonce: finalNonce,
-      },
-      {
-        scheme: 'tier',
-        network: 'stellar-testnet',
-        contractId: STELLAR_CONFIG.TESTNET.contractId,
-        serviceId: service.serviceId,
-        priceStroops: '1000000',
-        priceFormatted: `0.10 ${assetCode}`,
-        assetCode,
-        assetContractId: service.tokenAddress,
-        provider: service.provider,
-        resource,
-        nonce: finalNonce,
-        availableTiers: [
-          {
-            tierId: 1,
-            priceStroops: '1000000',
-            maxCalls: 100,
-            durationLedgers: 10000,
-          },
-        ],
       },
     ],
   };
@@ -65,12 +55,20 @@ export function send402PaymentRequired(
   reply: FastifyReply,
   challenge: StellarX402Challenge
 ): void {
-  const nonce = challenge.accepts[0]?.nonce || '';
+  const accept = challenge.accepts[0];
+  const nonce = accept?.nonce ?? '';
   reply
     .status(402)
     .header('Content-Type', 'application/json; charset=utf-8')
-    .header('WWW-Authenticate', `Stellar-x402 contract="${challenge.accepts[0]?.contractId}", nonce="${nonce}"`)
+    .header('Cache-Control', 'no-store')
+    .header(
+      'WWW-Authenticate',
+      `Stellar-x402 contract="${accept?.contractId ?? ''}", nonce="${nonce}"`
+    )
     .header(STELLAR_CONFIG.HEADERS.NONCE, nonce)
-    .header(STELLAR_CONFIG.HEADERS.CHALLENGE, Buffer.from(JSON.stringify(challenge)).toString('base64'))
+    .header(
+      STELLAR_CONFIG.HEADERS.CHALLENGE,
+      Buffer.from(JSON.stringify(challenge)).toString('base64')
+    )
     .send(challenge);
 }
