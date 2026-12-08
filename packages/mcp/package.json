@@ -1,15 +1,22 @@
 {
   "name": "@stellar-modular/mcp",
-  "version": "1.0.0",
-  "description": "Model Context Protocol (MCP) server enabling AI agents to autonomously discover and pay for APIs on Stellar",
+  "version": "2.0.0",
+  "description": "Model Context Protocol (MCP) server enabling AI agents to discover and pay for APIs on Stellar",
   "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "stellar-modular-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js"
   },
   "dependencies": {
-    "@stellar-modular/shared": "^1.0.0",
-    "@stellar/stellar-sdk": "^12.3.0",
+    "@stellar-modular/shared": "^2.0.0",
+    "@stellar/stellar-sdk": "^17.5.0",
     "undici": "^6.19.0"
   },
   "devDependencies": {
