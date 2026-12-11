@@ -10,14 +10,46 @@ permissions:
   contents: read
 
 jobs:
+  precheck:
+    name: Pre-build security gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Scan diff before executing build or tests
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            node .github/scripts/pr-malware-scan.mjs --base "$PR_BASE" --head "$PR_HEAD"
+          elif [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            node .github/scripts/pr-malware-scan.mjs --base "$PUSH_BEFORE" --head "$PUSH_SHA"
+          else
+            node .github/scripts/pr-malware-scan.mjs --all
+          fi
+
   contracts:
     name: Soroban contract tests
+    needs: precheck
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: contracts/modular_developer
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -32,17 +64,20 @@ jobs:
 
   packages:
     name: Build & test TypeScript packages
+    needs: precheck
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Install dependencies (scripts disabled)
+        run: npm ci --ignore-scripts
 
       - name: Unit tests (shared + proxy)
         run: npm test

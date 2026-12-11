@@ -1,0 +1,12 @@
+# Require maintainer review for supply-chain, CI, smart contract, and security-critical files
+*                                       @quencymoriel1
+/.github/                               @quencymoriel1
+/package.json                           @quencymoriel1
+/package-lock.json                      @quencymoriel1
+/.npmrc                                 @quencymoriel1
+/contracts/                             @quencymoriel1
+/packages/proxy/                        @quencymoriel1
+/packages/shared/                       @quencymoriel1
+/packages/cli/                          @quencymoriel1
+/packages/mcp/                          @quencymoriel1
+/scripts/                               @quencymoriel1
