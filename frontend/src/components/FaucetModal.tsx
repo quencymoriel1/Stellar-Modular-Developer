@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { requestFriendbotFunding, DEMO_DEV_ACCOUNT } from '../lib/stellar-client';
 import { Droplets, CheckCircle, AlertCircle, X } from 'lucide-react';
 
@@ -20,6 +20,15 @@ export const FaucetModal: React.FC<FaucetModalProps> = ({
   const [success, setSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const handleFund = async () => {
@@ -40,13 +49,21 @@ export const FaucetModal: React.FC<FaucetModalProps> = ({
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal-content"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="faucet-modal-title"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <Droplets size={22} color="var(--cyan-primary)" />
-            <h3 className="font-display" style={{ fontSize: '1.2rem' }}>Stellar Testnet Friendbot Faucet</h3>
+            <h3 id="faucet-modal-title" className="font-display" style={{ fontSize: '1.2rem' }}>Stellar Testnet Friendbot Faucet</h3>
           </div>
           <button
+            type="button"
+            aria-label="Close faucet modal"
             onClick={onClose}
             style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
           >
