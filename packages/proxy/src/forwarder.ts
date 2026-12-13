@@ -70,7 +70,16 @@ export async function forwardToOrigin(
     url.pathname = `${url.pathname.replace(/\/$/, '')}/${subPath.replace(/^\//, '')}`;
   }
   const requestUrl = new URL(req.url, 'http://proxy.local');
-  url.search = requestUrl.search;
+  // Merge instead of overwrite: an origin URL may pin required defaults
+  // (`?format=json&version=2`) that must survive a client request with no
+  // query string. Client values win for the same key, and repeated client
+  // values (for example `?tag=a&tag=b`) are kept.
+  for (const key of new Set(requestUrl.searchParams.keys())) {
+    url.searchParams.delete(key);
+  }
+  for (const [key, value] of requestUrl.searchParams) {
+    url.searchParams.append(key, value);
+  }
 
   const forwardHeaders: Record<string, string> = {};
   for (const [key, value] of Object.entries(req.headers)) {
@@ -82,6 +91,12 @@ export async function forwardToOrigin(
     if (HOP_BY_HOP_HEADERS.has(lower)) continue;
     forwardHeaders[key] = Array.isArray(value) ? value.join(', ') : value;
   }
+
+  // Untrusted x-stellar-* headers were dropped above; the proxy-verified
+  // values from the receipt are the only ones the origin sees.
+  forwardHeaders['x-stellar-caller'] = receipt.caller;
+  forwardHeaders['x-stellar-tx-hash'] = receipt.txHash;
+  forwardHeaders['x-stellar-service-id'] = receipt.serviceId;
 
   // The raw request body is captured as a Buffer by the server's content type
   // parser, so binary and non-JSON payloads are forwarded unchanged.
