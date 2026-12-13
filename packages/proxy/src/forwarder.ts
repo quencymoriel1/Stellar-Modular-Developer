@@ -56,6 +56,22 @@ export function validateOriginUrl(raw: string, options: ForwardOptions = {}): UR
   return url;
 }
 
+/**
+ * Merges incoming client query parameters into the origin URL while preserving
+ * origin defaults for keys the client did not specify. Repeated client keys
+ * replace the origin default for that key instead of appending to it.
+ */
+export function mergeSearchParams(target: URL, incoming: URL): void {
+  const seenKeys = new Set<string>();
+  for (const [key, value] of incoming.searchParams) {
+    if (!seenKeys.has(key)) {
+      target.searchParams.delete(key);
+      seenKeys.add(key);
+    }
+    target.searchParams.append(key, value);
+  }
+}
+
 export async function forwardToOrigin(
   req: FastifyRequest,
   reply: FastifyReply,
@@ -70,7 +86,7 @@ export async function forwardToOrigin(
     url.pathname = `${url.pathname.replace(/\/$/, '')}/${subPath.replace(/^\//, '')}`;
   }
   const requestUrl = new URL(req.url, 'http://proxy.local');
-  url.search = requestUrl.search;
+  mergeSearchParams(url, requestUrl);
 
   const forwardHeaders: Record<string, string> = {};
   for (const [key, value] of Object.entries(req.headers)) {
